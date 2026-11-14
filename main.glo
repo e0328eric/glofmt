@@ -4,7 +4,11 @@
 #import "Io";
 #import "File_System/File";
 #import "File_System/Atomic";
+#import "File_System/Metadata";
 #import "File_System/Types";
+#import "File_System/Walk";
+#import "Context";
+#import "Format";
 #import "Strings";
 #import "Command_Line";
 
@@ -18,134 +22,75 @@ option_number :: (text: str, maximum: ssize) -> ssize {
     return value;
 }
 
-main :: () -> s32 {
-    arguments := get_cmdline_args();
-    path := "-";
-    check := false;
-    write := false;
-    stdout := false;
-    tabs := false;
+Fmt_Options :: struct {
+    check: bool = false;
+    stdout: bool = false;
+    tabs: bool = false;
     indent: ssize = 4;
-    have_path := false;
     width: ssize = 100;
-    have_width := false;
-    std_directory := GLOSSO_STANDARD_DIRECTORY;
-    stdin_path := "";
-    for i: 1..arguments.count {
-        arg := arguments[i];
-        if arg == {
-            case "--help", "-h";
-                print(
-                    "glofmt [--check | --stdout | --write] [--tabs] [--indent=N] [--width=N] [--std=DIR] [--stdin-filepath=PATH] [FILE | -]\n"
-                );
-                print(
-                    "Width: 20 through 1000 (default 100); --width overrides width in get_config_dir()/glofmt/config.toml.\n"
-                );
-                return 0;
-            case "--version";
-                print("glofmt 0.1.0 (libglosso ABI {})\n", glosso_abi_version());
-                return 0;
-            case "--check";
-                check = true;
-            case "--write", "-w";
-                write = true;
-            case "--stdout";
-                stdout = true;
-            case "--tabs";
-                tabs = true;
-            else;
-                if arg.starts_with("--indent=") {
-                    indent = option_number(arg[9..], 16);
-                } else if arg.starts_with("--width=") {
-                    width = option_number(arg[8..], 1000);
-                    have_width = true;
-                } else if arg.starts_with("--std=") {
-                    std_directory = arg[6..];
-                    if std_directory.count == 0 return 2;
-                } else if arg.starts_with("--stdin-filepath=") {
-                    stdin_path = arg[17..];
-                    if stdin_path.count == 0 return 2;
-                } else {
-                    if arg.starts_with("-") && arg != "-" return 2;
-                    if have_path {
-                        error := File.stderr();
-                        _ = error.write("glofmt: expected one input file\n");
-                        return 2;
-                    }
-                    path = arg;
-                    have_path = true;
-                }
-        }
-    }
-    if indent < 1 || indent > 16 || width < 20 || width > 1000 return 2;
-    if (write && (check || stdout || path == "-")) || (check && stdout) return 2;
-    if stdin_path.count > 0 && path != "-" return 2;
-    format_braceless_if := true;
-    if fmt_config() == {
-        case ?config;
-            if !have_width width = config.width;
-            format_braceless_if = config.format_braceless_if;
-        case null;
-            return 2;
-    }
+    std_directory: str = GLOSSO_STANDARD_DIRECTORY;
+    format_braceless_if: bool = true;
+}
+
+fmt_input_error :: (path: str, message: str) -> s32 {
+    error := File.stderr();
+    _ = error.write(tprint("glofmt: {}: {}\n", path, message));
+    return 2;
+}
+
+fmt_input :: (path: str, options: Fmt_Options, stdin_path: str = "") -> s32 {
+    // Directory formatting releases each file's temporary allocations before the next.
+    mark := temp_mark();
+    defer temp_rewind(mark);
     input := File.stdin();
     if path != "-" {
         if File.open(path) == {
-            case .Ok(file);
-                input = file;
-            case .Err;
-                error := File.stderr();
-                _ = error.write("glofmt: cannot open input\n");
-                return 2;
+        case .Ok(file);
+            input = file;
+        case .Err;
+            return fmt_input_error(path, "cannot open input");
         }
     }
     defer input.close();
     source: str;
     if input.read_all() == {
-        case .Ok(text);
-            source = text;
-        case .Err;
-            error := File.stderr();
-            _ = error.write("glofmt: cannot read input\n");
-            return 2;
+    case .Ok(text);
+        source = text;
+    case .Err;
+        return fmt_input_error(path, "cannot read input");
     }
     defer source.free();
     scanned := glosso_tokens(source);
     defer scanned.free();
     if !scanned.success {
-        error := File.stderr();
-        _ = error.write(scanned.error);
-        _ = error.write("\n");
-        return 2;
+        return fmt_input_error(path, scanned.error);
     }
     source_path := path;
     if stdin_path.count > 0 source_path = stdin_path;
     formatted := fmt_format(
         source,
-        indent,
-        tabs,
-        width,
+        options.indent,
+        options.tabs,
+        options.width,
         source_path,
-        std_directory,
-        format_braceless_if
+        options.std_directory,
+        options.format_braceless_if
     );
     defer formatted.free();
-    if check {
+    if options.check {
         if formatted != source return 1;
         return 0;
     }
-    if path != "-" && !stdout {
+    if path != "-" && !options.stdout {
         if formatted != source {
             if atomic_write(
                 path,
                 formatted.bytes(),
                 .flags = Atomic_Write_Flags.Default | Atomic_Write_Flags.Preserve_Permissions
             ) == {
-                case .Ok;
-                case .Err;
-                    error := File.stderr();
-                    _ = error.write("glofmt: cannot replace file\n");
-                    return 2;
+            case .Ok;
+            case .Err;
+                return fmt_input_error(path, "cannot replace file");
             }
         }
     } else {
@@ -153,13 +98,127 @@ main :: () -> s32 {
         at: ssize = 0;
         while at < formatted.count {
             if output.write(formatted[at..]) == {
-                case .Ok(count);
-                    if count <= 0 return 2;
-                    at += count;
-                case .Err;
-                    return 2;
+            case .Ok(count);
+                if count <= 0 return 2;
+                at += count;
+            case .Err;
+                return 2;
             }
         }
     }
     return 0;
+}
+
+Fmt_Directory :: struct {
+    options: Fmt_Options;
+    result: s32 = 0;
+}
+
+fmt_directory_entry :: (state: *Fmt_Directory, path: str, entry: Directory_Entry, depth: ssize) -> Walk_Control {
+    if !entry.has_kind {
+        state.result = fmt_input_error(path, "cannot inspect entry");
+        return .Skip_Directory;
+    }
+    if entry.kind == .Regular && entry.name.ends_with(".glo") {
+        result := fmt_input(path, state.options);
+        // An error takes precedence over files that merely need formatting.
+        if result > state.result state.result = result;
+    }
+    return .Continue;
+}
+
+main :: () -> s32 {
+    arguments := get_cmdline_args();
+    path := "-";
+    options: Fmt_Options;
+    write := false;
+    recursive := true;
+    have_path := false;
+    have_width := false;
+    stdin_path := "";
+    for i: 1..arguments.count {
+        arg := arguments[i];
+        if arg == {
+        case "--help", "-h";
+            print(
+                "glofmt [--check | --stdout | --write] [--no-recursive] [--tabs] [--indent=N] [--width=N] [--std=DIR] [--stdin-filepath=PATH] [FILE | DIR | -]\n"
+            );
+            print(
+                "Directories: format .glo files recursively; --no-recursive limits to immediate children.\n"
+            );
+            print("--stdout requires a file or stdin.\n");
+            print(
+                "Width: 20 through 1000 (default 100); --width overrides width in get_config_dir()/glofmt/config.toml.\n"
+            );
+            return 0;
+        case "--version";
+            print("glofmt 0.1.0 (libglosso ABI {})\n", glosso_abi_version());
+            return 0;
+        case "--check";
+            options.check = true;
+        case "--write", "-w";
+            write = true;
+        case "--stdout";
+            options.stdout = true;
+        case "--no-recursive";
+            recursive = false;
+        case "--tabs";
+            options.tabs = true;
+        else;
+            if arg.starts_with("--indent=") {
+                options.indent = option_number(arg[9..], 16);
+            } else if arg.starts_with("--width=") {
+                options.width = option_number(arg[8..], 1000);
+                have_width = true;
+            } else if arg.starts_with("--std=") {
+                options.std_directory = arg[6..];
+                if options.std_directory.count == 0 return 2;
+            } else if arg.starts_with("--stdin-filepath=") {
+                stdin_path = arg[17..];
+                if stdin_path.count == 0 return 2;
+            } else {
+                if arg.starts_with("-") && arg != "-" return 2;
+                if have_path return fmt_input_error(arg, "expected one input file or directory");
+                path = arg;
+                have_path = true;
+            }
+        }
+    }
+    if options.indent < 1 || options.indent > 16 || options.width < 20 || options.width > 1000
+        return 2;
+    if (write && (options.check || options.stdout || path == "-")) ||
+       (options.check && options.stdout)
+        return 2;
+    if stdin_path.count > 0 && path != "-" return 2;
+    if fmt_config() == {
+    case ?config;
+        if !have_width options.width = config.width;
+        options.format_braceless_if = config.format_braceless_if;
+    case null;
+        return 2;
+    }
+    if path != "-" && is_directory(path).unwrap_or(false) {
+        if options.stdout return fmt_input_error(path, "--stdout requires a file or stdin");
+        state: Fmt_Directory;
+        state.options = options;
+        max_depth: ssize = -1;
+        if !recursive max_depth = 1;
+        // Traverse an explicitly supplied directory symlink, while keeping drive-relative
+        // roots such as Windows' C: relative to that drive's current directory.
+        root := path;
+        if is_symlink(path).unwrap_or(false) root = tprint("{}/", path);
+        if walk_context(
+            root,
+            &state,
+            fmt_directory_entry,
+            .max_depth = max_depth,
+            .order = .Depth_First_Sorted
+        ) == {
+        case .Ok;
+            return state.result;
+        case .Err(failure);
+            return fmt_input_error(failure.path, failure.kind.reason());
+        }
+    }
+    return fmt_input(path, options, stdin_path);
 }

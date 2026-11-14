@@ -17,8 +17,11 @@ Build with an installed Glosso compiler and its matching libglosso:
 ```sh
 glosso compile first.glo --cache-dir=build/cache
 build/glofmt source.glo              # format the file in place
+build/glofmt src/                    # format all .glo files recursively
+build/glofmt --no-recursive src/     # format only immediate .glo files
 build/glofmt --stdout source.glo     # preview without changing the file
 build/glofmt --check source.glo
+build/glofmt --check src/
 build/glofmt --tabs --indent=4 < source.glo
 build/glofmt --width=80 source.glo
 build/glofmt --stdin-filepath=src/example.glo < unsaved-buffer.glo
@@ -68,11 +71,16 @@ permissions; successful formatting is silent. `--stdout` previews a file's
 formatted contents without modifying it. With no filename, or `-`, input comes
 from stdin and the formatted buffer goes to stdout. `--write`/`-w` remains an
 explicit alias for the default file-editing behavior.
-`--check` returns 1 if formatting would change the file, 0 if unchanged. I/O,
+With a directory, all regular `.glo` files inside it are formatted recursively.
+`--no-recursive` limits formatting to files directly inside that directory.
+Other extensions and symlinks encountered during traversal are skipped; empty
+directories succeed. `--stdout` requires a single file or stdin.
+`--check` returns 1 if any input file would change, 0 if all are unchanged. I/O,
 invalid UTF-8, lexical errors, and invalid arguments return 2. `--indent=N`
 accepts 1 through 16 (default 4); `--tabs` selects tabs. `--write` requires a
-filename and cannot be combined with `--check` or `--stdout`; `--check` and
-`--stdout` also cannot be combined.
+file or directory and cannot be combined with `--check` or `--stdout`; `--check` and
+`--stdout` also cannot be combined. Directory formatting continues after errors
+in individual files, and returns 2 if any file fails.
 
 The preferred group width defaults to 100 columns. Set it persistently in
 `get_config_dir()/glofmt/config.toml`, using Glosso std's

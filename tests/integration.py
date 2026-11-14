@@ -1005,6 +1005,225 @@ outside :: 1;
             self.assertEqual(self.run_fmt(b'', str(path)).returncode, 2)
             self.assertEqual(path.read_bytes(), invalid)
 
+    def test_directory_formats_glosso_files_recursively(self):
+        with tempfile.TemporaryDirectory(prefix='glofmt directory ') as directory:
+            root = Path(directory)
+            (root / 'nested' / 'deeper.glo').mkdir(parents=True)
+            original = b'main::(){x:=1;}'
+            expected = b'main :: () {\n    x := 1;\n}\n'
+            sources = [root / 'source.glo', root / '.hidden.glo',
+                       root / 'nested' / 'source.glo',
+                       root / 'nested' / 'deeper.glo' / 'source.glo']
+            ignored = [root / 'notes.txt', root / 'source.glo.bak', root / 'upper.GLO',
+                       root / 'nested' / 'README']
+            for path in sources:
+                path.write_bytes(original)
+            for path in ignored:
+                path.write_bytes(b'not Glosso: "')
+            result = self.run_fmt(b'', str(root))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b'')
+            for path in sources:
+                self.assertEqual(path.read_bytes(), expected, str(path))
+            for path in ignored:
+                self.assertEqual(path.read_bytes(), b'not Glosso: "', str(path))
+            self.assertEqual(self.run_fmt(b'', '--check', str(root)).returncode, 0)
+
+    def test_directory_no_recursive_only_formats_direct_children(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'nested').mkdir()
+            direct = root / 'source.glo'
+            nested = root / 'nested' / 'source.glo'
+            original = b'main::(){x:=1;}'
+            expected = b'main :: () {\n    x := 1;\n}\n'
+            direct.write_bytes(original)
+            nested.write_bytes(original)
+            result = self.run_fmt(b'', '--no-recursive', str(root))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b'')
+            self.assertEqual(direct.read_bytes(), expected)
+            self.assertEqual(nested.read_bytes(), original)
+            self.assertEqual(self.run_fmt(b'', '--no-recursive', '--check',
+                                          str(root)).returncode, 0)
+            self.assertEqual(self.run_fmt(b'', '--check', str(root)).returncode, 1)
+            result = self.run_fmt(b'', str(root))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(nested.read_bytes(), expected)
+
+    def test_directory_check_does_not_write_any_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'nested').mkdir()
+            original = b'main::(){x:=1;}'
+            expected = b'main :: () {\n    x := 1;\n}\n'
+            clean = root / 'clean.glo'
+            dirty = root / 'nested' / 'dirty.glo'
+            clean.write_bytes(expected)
+            dirty.write_bytes(original)
+            result = self.run_fmt(b'', '--check', str(root))
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(result.stdout, b'')
+            self.assertEqual(clean.read_bytes(), expected)
+            self.assertEqual(dirty.read_bytes(), original)
+            dirty.write_bytes(expected)
+            self.assertEqual(self.run_fmt(b'', '--check', str(root)).returncode, 0)
+
+    def test_directory_without_glosso_files_succeeds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'nested').mkdir()
+            (root / 'notes.txt').write_bytes(b'not Glosso: "')
+            for args in [(), ('--no-recursive',), ('--check',),
+                         ('--check', '--no-recursive'), ('--write',)]:
+                with self.subTest(args=args):
+                    result = self.run_fmt(b'', *args, str(root))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, b'')
+                    self.assertEqual(result.stderr, b'')
+
+    def test_directory_preserves_each_files_import_context(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sources = []
+            for name, declares_operator in [('custom', True), ('ordinary', False)]:
+                child = root / name
+                child.mkdir()
+                operator = ("'*-'::(a:s32,b:s32)->s32 #operator(left,18){return a*b;}"
+                            if declares_operator else '')
+                (child / 'ops.glo').write_text(operator, encoding='utf-8')
+                path = child / 'source.glo'
+                path.write_bytes(b'#import "./ops.glo";\nmain::(){b:=x*-2;}')
+                sources.append((path, b'x *- 2' if declares_operator else b'x * -2'))
+            result = self.run_fmt(b'', str(root))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for path, expression in sources:
+                self.assertIn(expression, path.read_bytes(), str(path))
+
+    def test_directory_stdout_is_rejected_without_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / 'source.glo'
+            original = b'main::(){x:=1;}'
+            path.write_bytes(original)
+            for args in [('--stdout',), ('--no-recursive', '--stdout')]:
+                with self.subTest(args=args):
+                    result = self.run_fmt(b'', *args, str(root))
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertEqual(result.stdout, b'')
+                    self.assertEqual(path.read_bytes(), original)
+
+    def test_directory_errors_take_precedence_and_other_files_are_processed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original = b'main::(){x:=1;}'
+            expected = b'main :: () {\n    x := 1;\n}\n'
+            invalid = b'main::(){x:="unterminated'
+            good = [root / 'a.glo', root / 'z.glo']
+            bad = root / 'm.glo'
+            for path in good:
+                path.write_bytes(original)
+            bad.write_bytes(invalid)
+            checked = self.run_fmt(b'', '--check', str(root))
+            self.assertEqual(checked.returncode, 2, checked.stderr)
+            self.assertEqual(checked.stdout, b'')
+            for path in good:
+                self.assertEqual(path.read_bytes(), original)
+            result = self.run_fmt(b'', str(root))
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, b'')
+            for path in good:
+                self.assertEqual(path.read_bytes(), expected)
+            self.assertEqual(bad.read_bytes(), invalid)
+
+    def test_directory_skips_encountered_symbolic_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / 'input'
+            outside = base / 'outside'
+            root.mkdir()
+            outside.mkdir()
+            original = b'main::(){x:=1;}'
+            target = outside / 'source.glo'
+            target.write_bytes(original)
+            try:
+                (root / 'linked.glo').symlink_to(target)
+                (root / 'linked-directory').symlink_to(outside, target_is_directory=True)
+                (root / 'cycle').symlink_to(root, target_is_directory=True)
+            except (OSError, NotImplementedError) as failure:
+                self.skipTest(f'symbolic links unavailable: {failure}')
+            direct = root / 'source.glo'
+            direct.write_bytes(original)
+            result = self.run_fmt(b'', str(root))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b'')
+            self.assertEqual(direct.read_bytes(), b'main :: () {\n    x := 1;\n}\n')
+            self.assertEqual(target.read_bytes(), original)
+            self.assertTrue((root / 'linked.glo').is_symlink())
+            self.assertTrue((root / 'linked-directory').is_symlink())
+
+    def test_directory_symbolic_link_argument_is_traversed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / 'target'
+            (root / 'nested').mkdir(parents=True)
+            link = base / 'linked-directory'
+            try:
+                link.symlink_to(root, target_is_directory=True)
+            except (OSError, NotImplementedError) as failure:
+                self.skipTest(f'symbolic links unavailable: {failure}')
+            direct = root / 'source.glo'
+            nested = root / 'nested' / 'source.glo'
+            original = b'main::(){x:=1;}'
+            expected = b'main :: () {\n    x := 1;\n}\n'
+            for args, nested_expected in [(('--no-recursive',), original), ((), expected)]:
+                with self.subTest(args=args):
+                    direct.write_bytes(original)
+                    nested.write_bytes(original)
+                    result = self.run_fmt(b'', *args, str(link))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, b'')
+                    self.assertEqual(direct.read_bytes(), expected)
+                    self.assertEqual(nested.read_bytes(), nested_expected)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows drive-relative paths')
+    def test_directory_drive_relative_argument_uses_current_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / 'input'
+            root.mkdir()
+            direct = root / 'source.glo'
+            sibling = base / 'outside.glo'
+            original = b'main::(){x:=1;}'
+            direct.write_bytes(original)
+            sibling.write_bytes(original)
+            result = subprocess.run(
+                [str(BINARY), '--no-recursive', root.drive], input=b'', cwd=root,
+                env=self.environment, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b'')
+            self.assertEqual(direct.read_bytes(), b'main :: () {\n    x := 1;\n}\n')
+            self.assertEqual(sibling.read_bytes(), original)
+
+    def test_directory_propagates_formatting_options(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'nested').mkdir()
+            source = b'main::(){result:=combine(first_argument,second_argument);}'
+            options = ('--indent=2', '--tabs', '--width=40')
+            preview = self.run_fmt(source, *options)
+            self.assertEqual(preview.returncode, 0, preview.stderr)
+            self.assertIn(b'\n\t', preview.stdout)
+            self.assertIn(b'combine(\n', preview.stdout)
+            paths = [root / 'source.glo', root / 'nested' / 'source.glo']
+            for path in paths:
+                path.write_bytes(source)
+            result = self.run_fmt(b'', '--write', *options, str(root))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, b'')
+            for path in paths:
+                self.assertEqual(path.read_bytes(), preview.stdout, str(path))
+
     def test_mismatched_delimiters_are_preserved(self):
         for source in [b'main::(){x:=1;', b'main::(){x:=([)];}', b'}{']:
             with self.subTest(source=source):

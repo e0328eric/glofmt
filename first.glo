@@ -91,7 +91,7 @@ glofmt_build :: () {
 
 glofmt_default_prefix :: () -> str {
     variable := "HOME";
-    #if HOST.os == .Windows variable = "USERPROFILE";
+    #if EXEC.os == .Windows variable = "USERPROFILE";
     if environment_get_or(variable, "") == {
         case .Ok(directory);
             defer directory.free();
