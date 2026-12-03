@@ -12,7 +12,7 @@ layout, and [zig fmt's renderer](https://github.com/ziglang/zig/blob/0.15.2/lib/
 for compact initializers and trailing-comma-driven vertical lists. Glosso's own
 syntax, including quoted operators, `.{}`, `.[]`, `E!T`, and `?T`, takes priority.
 
-Build with an installed Glosso compiler and its matching libglosso:
+Build with a Glosso compiler whose SDK includes the static `libglosso.a`:
 
 ```sh
 glosso compile first.glo --cache-dir=build/cache
@@ -39,22 +39,20 @@ prefix. Add `$HOME/.local/glofmt/bin` to `PATH` to invoke `glofmt` directly.
 The build script also accepts `build` (the default) and `help` after `--`.
 Run it from the repository root.
 
-On Linux, the build copies the compiler's matching shared library into
-`share/libglosso.so`. Installation creates this layout:
+`src/glosso.glo` imports `#export "Glosso"(IS_STATIC = true);`, so libglosso
+is linked into the executable from the compiler's SDK (`<sdk>/libglosso.a`,
+`<sdk>/lib/libglosso.a`, or a checkout's `build/libglosso/libglosso.a`). Build
+the archive with `./build.exe libglosso` in a Glosso checkout. Installation
+creates a single file:
 
 ```text
 ~/.local/glofmt/
   bin/glofmt
-  share/libglosso.so
 ```
 
-`src/glosso.glo` sets `#export "Glosso"(DYLIB_PREFIX = "$ORIGIN/../share");`.
-The loader resolves `$ORIGIN` to the executable's directory, so the same
-parameter works for both `build/glofmt` and the installed `bin/glofmt`.
-The bundle can move and run from any working directory without a Glosso
-installation. macOS uses `@executable_path/../share`; Windows puts `glosso.dll`
-beside the executable. Only the shared library is needed at runtime because
-the formatter tokenizes input without semantic checking or Bindgen.
+The executable can move and run from any working directory without a Glosso
+installation or a shared libglosso, because the formatter tokenizes input
+without semantic checking or Bindgen.
 
 For development with neighboring `glofmt/` and `glosso/` checkouts:
 

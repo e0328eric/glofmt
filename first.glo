@@ -1,4 +1,4 @@
-//! Build and install glofmt with the current compiler's matching libglosso.
+//! Build and install glofmt, statically linked with the compiler's libglosso.a.
 #import "Compiler";
 #import "File_System/Copy";
 #import "File_System/Directory";
@@ -16,8 +16,11 @@
 
 glofmt_directory :: (path: str) {
     if create_directory(path, .make_parent = true) == {
-        case .Ok; return;
-        case .Err(failure); report_error(failure); exit(1);
+    case .Ok;
+        return;
+    case .Err(failure);
+        report_error(failure);
+        exit(1);
     }
 }
 
@@ -49,43 +52,43 @@ glofmt_executable_name :: () -> str {
     else return "glofmt";
 }
 
-glofmt_library_directory :: (prefix: str, executable_directory: str) -> str {
-    #if OUT.os == .Windows return path_join(prefix, executable_directory);
-    else return path_join(prefix, "share");
-}
-
-glofmt_bundle :: (prefix: str, executable_directory: str) {
+// Fail once here rather than with one error per libglosso declaration.
+glofmt_check_static_library :: () {
     sdk_prefix := path_dirname(GLOSSO_STANDARD_DIRECTORY);
-    library := glosso_library_path(sdk_prefix);
+    library := glosso_static_library_path(sdk_prefix);
     defer library.free();
     if !is_regular_file(library).unwrap_or(false) {
-        print("libglosso is missing: {}. Install Glosso or build its SDK with build.exe libglosso.\n", library);
+        print(
+            "libglosso static archive is missing: {}. Build it with ./build.exe libglosso in a Glosso checkout.\n",
+            library
+        );
         exit(1);
     }
-    directory := glofmt_library_directory(prefix, executable_directory);
-    defer directory.free();
-    glofmt_directory(directory);
-    destination := path_join(directory, glosso_library_filename());
-    defer destination.free();
-    glofmt_copy(library, destination);
 }
 
 glofmt_build :: () {
+    glofmt_check_static_library();
     glofmt_directory("build");
-    glofmt_bundle(".", "build");
     profile := Build_Profile.create("glofmt");
     options := profile.options();
     options.output = .Executable;
+    options.optimization_level = .O3;
     options.output_directory = "build";
     options.output_name = "glofmt";
     if absolute("build/cache") == {
-        case .Ok(path); options.add_compiler_arg(tprint("--cache-dir={}", path));
-        case .Err(failure); report_error(failure); exit(1);
+    case .Ok(path);
+        options.add_compiler_arg(tprint("--cache-dir={}", path));
+    case .Err(failure);
+        report_error(failure);
+        exit(1);
     }
     profile.set_options(options);
     if compile_file("main.glo", profile) == {
-        case .Ok; print("built build/glofmt\n");
-        case .Err(failure); report_error(failure); exit(1);
+    case .Ok;
+        print("built build/glofmt\n");
+    case .Err(failure);
+        report_error(failure);
+        exit(1);
     }
 }
 
@@ -93,14 +96,16 @@ glofmt_default_prefix :: () -> str {
     variable := "HOME";
     #if EXEC.os == .Windows variable = "USERPROFILE";
     if environment_get_or(variable, "") == {
-        case .Ok(directory);
-            defer directory.free();
-            if directory.count == 0 {
-                print("{} is not set; use install --prefix DIR\n", variable);
-                exit(1);
-            }
-            return path_join(directory, ".local/glofmt");
-        case .Err(failure); report_error(failure); exit(1);
+    case .Ok(directory);
+        defer directory.free();
+        if directory.count == 0 {
+            print("{} is not set; use install --prefix DIR\n", variable);
+            exit(1);
+        }
+        return path_join(directory, ".local/glofmt");
+    case .Err(failure);
+        report_error(failure);
+        exit(1);
     }
     return "";
 }
@@ -109,7 +114,6 @@ glofmt_install :: (prefix: str) {
     bin := path_join(prefix, "bin");
     defer bin.free();
     glofmt_directory(bin);
-    glofmt_bundle(prefix, "bin");
     source := path_join("build", glofmt_executable_name());
     defer source.free();
     destination := path_join(bin, glofmt_executable_name());
@@ -135,7 +139,9 @@ glofmt_task :: () {
     task := "build";
     if args.count > 0 task = args[0];
     if #partial task == {
-        case "help", "--help", "-h"; glofmt_usage(); return;
+    case "help", "--help", "-h";
+        glofmt_usage();
+        return;
     }
     prefix: str;
     defer prefix.free();

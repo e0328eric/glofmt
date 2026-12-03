@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, install, update, and relocate a standalone formatter bundle."""
+"""Build, install, update, and relocate a standalone formatter executable."""
 import argparse
 import os
 from pathlib import Path
@@ -14,11 +14,6 @@ from environment import config_environment
 ROOT = Path(__file__).resolve().parents[1]
 COMPILER = "glosso"
 EXECUTABLE = "glofmt.exe" if sys.platform == "win32" else "glofmt"
-LIBRARY = {
-    "win32": "glosso.dll",
-    "darwin": "libglosso.dylib",
-}.get(sys.platform, "libglosso.so")
-LIBRARY_DIRECTORY = "bin" if sys.platform == "win32" else "share"
 
 
 class Installation(unittest.TestCase):
@@ -39,18 +34,18 @@ class Installation(unittest.TestCase):
                 self.assertEqual(installed.returncode, 0,
                                  installed.stdout + installed.stderr)
                 binary = prefix / "bin" / EXECUTABLE
-                library = prefix / LIBRARY_DIRECTORY / LIBRARY
                 self.assertTrue(binary.is_file())
-                self.assertTrue(library.is_file())
                 self.assertTrue(os.access(binary, os.X_OK))
+                # libglosso is linked statically; nothing is bundled beside it.
+                self.assertEqual(sorted(p.name for p in prefix.iterdir()), ["bin"])
+                self.assertEqual(sorted(p.name for p in binary.parent.iterdir()),
+                                 [EXECUTABLE])
                 if attempt == 0 and sys.platform != "win32":
                     binary.chmod(0o555)
-                    library.chmod(0o444)
 
             moved = root / "relocated bundle"
             prefix.rename(moved)
             binary = moved / "bin" / EXECUTABLE
-            library = moved / LIBRARY_DIRECTORY / LIBRARY
             environment, config_path = config_environment(root)
             for key in ("GLOSSO_STD", "LIBGLOSSO_PATH", "LD_LIBRARY_PATH"):
                 environment.pop(key, None)
@@ -87,15 +82,6 @@ class Installation(unittest.TestCase):
                     b'main :: () {\n    result := combine(\n        first_argument,\n'
                     b'        second_argument\n    );\n}\n',
                 )
-
-            # Prove the installed binary uses its own library, not an absolute
-            # SDK path left over from the compiler installation or checkout.
-            library.rename(library.with_suffix(".hidden"))
-            missing = subprocess.run(
-                [str(binary), "--version"], cwd=root, env=environment,
-                capture_output=True, timeout=30,
-            )
-            self.assertNotEqual(missing.returncode, 0)
 
     def test_invalid_install_arguments(self):
         result = self.build_task("install", "--prefix")

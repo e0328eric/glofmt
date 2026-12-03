@@ -17,7 +17,8 @@ sys.path.insert(0, str(GLOSSO / "libglosso/examples"))
 from binding import Library
 
 BINARY = ROOT / "build/glofmt"
-LIB = Library(os.environ.get("LIBGLOSSO_PATH", ROOT / "share/libglosso.so"))
+LIB = Library(os.environ.get(
+    "LIBGLOSSO_PATH", GLOSSO / "build/libglosso/libglosso.so"))
 STD = Path(os.environ.get("GLOSSO_STD", Path.home() / ".local/glosso/std"))
 
 
