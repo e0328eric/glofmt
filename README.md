@@ -156,11 +156,10 @@ when the root ends with the closing delimiter of an expanded argument list,
 the elements line up with that delimiter instead of indenting. A member access
 alone on a continuation line is indented like other continuations.
 
-Visibility groups (`#public { ... }` and `#private { ... }`, including public
-audience modifiers) keep their contents at the surrounding indentation level,
-with one blank line just inside each brace. Nested declarations still indent
-normally, and empty groups stay `{}`. Inherent method blocks such as
-`T ::: #public { ... }` indent their methods normally.
+Visibility region directives (`#enable(public)`, `#enable(public,unit)`,
+`#enable(public,to("module"))` and `#disable(public)`) stay on their own lines
+at the surrounding indentation, and the audience after `public` is written
+without a space, like `#inline,always`.
 
 In `if x == { ... }` and `#if x == { ... }`, the `case` and `else;` arms align
 with the `if` and its closing brace, and only the arm bodies are indented:

@@ -7,12 +7,16 @@
 #import "Serialization/Toml";
 #import "Strings";
 
-#public Fmt_Config :: struct {
+#enable(public);
+
+Fmt_Config :: struct {
     width: ssize = 100;
     // false leaves braceless if/else chains to the ordinary layout, which
     // keeps their line breaks, instead of aligning or breaking them.
     format_braceless_if: bool = true;
 }
+
+#disable(public);
 
 fmt_config_error :: (path: str, message: str) -> ?Fmt_Config {
     error := File.stderr();
@@ -20,9 +24,11 @@ fmt_config_error :: (path: str, message: str) -> ?Fmt_Config {
     return null;
 }
 
+#enable(public);
+
 // Missing configuration uses the default; failures are reported before input
 // is read or any source file can be replaced.
-#public fmt_config :: () -> ?Fmt_Config {
+fmt_config :: () -> ?Fmt_Config {
     config: Fmt_Config;
     directory: Path;
     if get_config_dir() == {

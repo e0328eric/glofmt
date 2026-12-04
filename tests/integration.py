@@ -87,14 +87,14 @@ class Formatter(unittest.TestCase):
 
     def test_variadic_parameters_and_argument_expansion(self):
         self.assert_format(
-            'VgaWriter ::: #public {\n'
+            'VgaWriter ::: {\n'
             '    print :: (*#self, #comptime format: str, args: ... any) -> Io_Error!void {\n'
             '        #self.write_format(format, args ...)?;\n'
             '        return .Ok;\n'
             '    }\n'
             '}\n',
             '''
-            VgaWriter ::: #public {
+            VgaWriter ::: {
                 print :: (*#self, #comptime format: str, args: ...any) -> Io_Error!void {
                     #self.write_format(format, args...)?;
                     return .Ok;
@@ -130,9 +130,10 @@ class Formatter(unittest.TestCase):
             ('run::()#inline,always{}', 'run :: () #inline,always {}\n'),
             ('run::()#inline,never{}', 'run :: () #inline,never {}\n'),
             ('run::()#expand,expression{}', 'run :: () #expand,expression {}\n'),
-            ('#public,unit value::1;', '#public,unit value :: 1;\n'),
-            ('#public,to("Friend","Other")value::1;',
-             '#public,to("Friend", "Other") value :: 1;\n'),
+            ('#enable(public,unit);value::1;', '#enable(public,unit);\nvalue :: 1;\n'),
+            ('#enable( public , to("Friend","Other") );value::1;',
+             '#enable(public,to("Friend", "Other"));\nvalue :: 1;\n'),
+            ('#disable( public );', '#disable(public);\n'),
             ('lib::#library,system "c";', 'lib :: #library,system "c";\n'),
             ('lib::#library,static "lib.a";', 'lib :: #library,static "lib.a";\n'),
             ('lib::#library,dyn "lib.so";', 'lib :: #library,dyn "lib.so";\n'),
@@ -197,52 +198,40 @@ class Formatter(unittest.TestCase):
                     expected,
                 )
 
-    def test_visibility_groups(self):
-        for directive in ['#public', '#private', '#public,unit', '#public,to("Friend","Other")']:
+    def test_visibility_regions(self):
+        for directive in ['#enable(public)', '#enable(public,unit)', '#enable(public,to("Friend","Other"))']:
             with self.subTest(directive=directive):
                 self.assert_format(
-                    directive + '{VGA_BUFFER_WIDTH::80;\n\n'
+                    directive + ';VGA_BUFFER_WIDTH::80;\n\n'
                     '// One explicit byte for the two colors.\n'
                     'VgaColor::struct #packed{bits:u8;}\n\n'
                     'VgaChar::struct #c_call{char:u8;color:VgaColor;}'
-                    '} // END visibility\nafter::1;',
-                    directive.replace('"Friend","Other"', '"Friend", "Other"') + ' {\n\n'
+                    '#disable(public); // END visibility\nafter::1;',
+                    directive.replace('"Friend","Other"', '"Friend", "Other"') + ';\n'
                     'VGA_BUFFER_WIDTH :: 80;\n\n'
                     '// One explicit byte for the two colors.\n'
                     'VgaColor :: struct #packed {\n    bits: u8;\n}\n\n'
-                    'VgaChar :: struct #c_call {\n    char: u8;\n    color: VgaColor;\n}\n\n'
-                    '} // END visibility\nafter :: 1;\n',
+                    'VgaChar :: struct #c_call {\n    char: u8;\n    color: VgaColor;\n}\n'
+                    '#disable(public); // END visibility\nafter :: 1;\n',
                 )
 
-    def test_nested_visibility_groups_and_indentation(self):
-        source = ('#public{Container::struct{before:u8;'
-                  '#private{hidden:u8;#public{shown:u8;}tail:u8;}'
-                  'after:u8;}run::(){f(a,b,);}}outside::1;')
+    def test_region_directives_in_conditionals_and_indentation(self):
+        source = ('#enable(public);#if true{Container::struct{before:u8;hidden:u8;}'
+                  '#disable(public);run::(){f(a,b,);}}outside::1;')
         expected = '''\
-#public {
-
-Container :: struct {
-    before: u8;
-    #private {
-
-    hidden: u8;
-    #public {
-
-    shown: u8;
-
+#enable(public);
+#if true {
+    Container :: struct {
+        before: u8;
+        hidden: u8;
     }
-    tail: u8;
-
+    #disable(public);
+    run :: () {
+        f(
+            a,
+            b,
+        );
     }
-    after: u8;
-}
-run :: () {
-    f(
-        a,
-        b,
-    );
-}
-
 }
 outside :: 1;
 '''
@@ -250,38 +239,33 @@ outside :: 1;
             with self.subTest(options=options):
                 self.assert_format(source, expected.replace('    ', indent), *options)
 
-    def test_visibility_group_comments_and_empty_groups(self):
+    def test_region_directive_comments(self):
         self.assert_format(
-            '#public /* audience */, /* unit */ unit /* group */ { // API\n\n\n'
-            '/// docs\nvalue::1; // trailing\n\n\n} // END #public\n'
-            '#private{/* comment only */}\n#public{\n\n}\n#private{}',
-            '#public /* audience */, /* unit */ unit /* group */ { // API\n\n'
-            '/// docs\nvalue :: 1; // trailing\n\n} // END #public\n'
-            '#private { /* comment only */\n\n}\n#public {}\n#private {}\n',
-        )
-        self.assert_format(
-            '#public,to(/* friend */ "Friend","Other"){value::1;}',
-            '#public,to( /* friend */ "Friend", "Other") {\n\nvalue :: 1;\n\n}\n',
+            '#enable(public /* audience */, /* unit */ unit); // API\n\n\n'
+            '/// docs\nvalue::1; // trailing\n\n\n#disable(public); // END\n',
+            '#enable(public /* audience */, /* unit */ unit); // API\n\n'
+            '/// docs\nvalue :: 1; // trailing\n\n#disable(public); // END\n',
         )
 
-    def test_visibility_prefixes_keep_declaration_bodies_indented(self):
+    def test_region_directives_keep_declaration_bodies_indented(self):
         self.assert_format(
-            '#public Thing::struct{value:u8;}#private run::(){work();}'
-            'Thing:::#public,unit{value::(#self)->u8{return #self.value;}}'
-            '$T:::#public where Show(T){show::(#self){work();}}',
+            'Thing::struct{value:u8;}#disable(public);run::(){work();}'
+            'Thing:::{value::(#self)->u8{return #self.value;}}'
+            '$T:::where Show(T){show::(#self){work();}}',
             '''
-            #public Thing :: struct {
+            Thing :: struct {
                 value: u8;
             }
-            #private run :: () {
+            #disable(public);
+            run :: () {
                 work();
             }
-            Thing ::: #public,unit {
+            Thing ::: {
                 value :: (#self) -> u8 {
                     return #self.value;
                 }
             }
-            $T ::: #public where Show(T) {
+            $T ::: where Show(T) {
                 show :: (#self) {
                     work();
                 }
@@ -289,16 +273,16 @@ outside :: 1;
             ''',
         )
 
-    def test_visibility_groups_respect_width(self):
+    def test_region_directives_respect_width(self):
         self.assert_format(
-            '#public{value::combine(first_argument,second_argument);}',
-            '#public {\n\nvalue :: combine(first_argument, second_argument);\n\n}\n',
+            '#enable(public);value::combine(first_argument,second_argument);',
+            '#enable(public);\nvalue :: combine(first_argument, second_argument);\n',
             '--width=50',
         )
         self.assert_format(
-            '#public,to("Friend","Other"){value::combine(first_argument,second_argument);}',
-            '#public,to(\n    "Friend",\n    "Other"\n) {\n\n'
-            'value :: combine(\n    first_argument,\n    second_argument\n);\n\n}\n',
+            '#enable(public,to("Friend","Other"));value::combine(first_argument,second_argument);',
+            '#enable(\n    public,to(\n        "Friend",\n        "Other"\n    )\n);\n'
+            'value :: combine(\n    first_argument,\n    second_argument\n);\n',
             '--width=20',
         )
 
@@ -555,14 +539,12 @@ outside :: 1;
                     )
 
     def test_nested_type_declarations(self):
-        self.assert_format('''#public {
+        self.assert_format('''#enable(public);
             Source::typeclass(T:type){}
             [] const u8:::instance Source{view::(source:[]const u8)->[]const u8{return source;}}
             * const [..] u8:::instance Source{view::(source:*const [..]u8)->[]const u8{return source.*.view();}}
-            [] * $ T:::#public{first::(#self)->*T{return #self[0];}}
-        }''', '''
-            #public {
-
+            [] * $ T:::{first::(#self)->*T{return #self[0];}}''', '''
+            #enable(public);
             Source :: typeclass(T: type) {}
             []const u8 ::: instance Source {
                 view :: (source: []const u8) -> []const u8 {
@@ -574,12 +556,10 @@ outside :: 1;
                     return source.*.view();
                 }
             }
-            []*$T ::: #public {
+            []*$T ::: {
                 first :: (#self) -> *T {
                     return #self[0];
                 }
-            }
-
             }
             ''')
 
@@ -777,16 +757,16 @@ outside :: 1;
             with self.subTest(source=source):
                 self.assert_format(source, expected)
 
-    def test_format_directives_track_visibility_groups(self):
+    def test_format_directives_track_conditional_blocks(self):
         cases = [
-            ('// glofmt: off\n#public{\n// glofmt: on\nvalue::1;}',
-             '// glofmt: off\n#public{\n// glofmt: on\nvalue :: 1;\n\n}\n'),
-            ('#public{value::1;\n// glofmt: off\n}\n// glofmt: on\nafter::2;',
-             '#public {\n\nvalue :: 1;\n// glofmt: off\n}\n// glofmt: on\nafter :: 2;\n'),
-            ('#public{ // glofmt: off\n  value::1;\n// glofmt: on\nafter::2;}',
-             '#public { // glofmt: off\n  value::1;\n// glofmt: on\nafter :: 2;\n\n}\n'),
-            ('#public{\n// glofmt: off\nThing::struct{\n    // glofmt: on\nfield:u8;}}',
-             '#public {\n\n// glofmt: off\nThing::struct{\n    // glofmt: on\n    field: u8;\n}\n\n}\n'),
+            ('// glofmt: off\n#if true{\n// glofmt: on\nvalue::1;}',
+             '// glofmt: off\n#if true{\n// glofmt: on\n    value :: 1;\n}\n'),
+            ('#if true{value::1;\n// glofmt: off\n}\n// glofmt: on\nafter::2;',
+             '#if true {\n    value :: 1;\n    // glofmt: off\n}\n// glofmt: on\nafter :: 2;\n'),
+            ('#if true{ // glofmt: off\n  value::1;\n// glofmt: on\nafter::2;}',
+             '#if true { // glofmt: off\n  value::1;\n// glofmt: on\n    after :: 2;\n}\n'),
+            ('#if true{\n// glofmt: off\nThing::struct{\n    // glofmt: on\nfield:u8;}}',
+             '#if true {\n    // glofmt: off\nThing::struct{\n    // glofmt: on\n        field: u8;\n    }\n}\n'),
         ]
         for source, expected in cases:
             with self.subTest(source=source):

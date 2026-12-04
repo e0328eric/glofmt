@@ -15,7 +15,6 @@ Fmt_Writer :: struct {
     column: ssize;
     line_start: bool = true;
     pending: bool;
-    blank_pending: bool;
     continuation: bool;
     // Braceless if conditions continue under their first token, this many
     // columns past the line's indentation; 0 elsewhere.
@@ -126,7 +125,7 @@ fmt_symbolic :: (token: *Fmt_Token) -> bool {
 }
 fmt_directive_modifiers :: (text: str) -> bool {
     if text == {
-    case "#inline", "#expand", "#public", "#library", "#string", "#derive", "#insert";
+    case "#inline", "#expand", "#library", "#string", "#derive", "#insert";
         return true;
     else;
         return false;
@@ -199,7 +198,8 @@ fmt_spacing :: (tokens: *[..]Fmt_Token, ops: *Fmt_Operators) {
                 token.directive_modifier = (
                     prev_kind == "Directive" && fmt_directive_modifiers(prev_text)
                 )
-                    || (prev_kind == "Ident" && prev.directive_modifier);
+                    || (prev_kind == "Ident" && prev.directive_modifier)
+                    || fmt_region_audience(tokens.view(), previous);
             } else if token.kind == "Ident" && prev_text == "," && prev.directive_modifier {
                 token.directive_modifier = true;
                 space = false;
@@ -342,15 +342,15 @@ fmt_spacing :: (tokens: *[..]Fmt_Token, ops: *Fmt_Operators) {
     }
 }
 
-fmt_visibility_group :: (tokens: []Fmt_Token, open: ssize) -> bool {
-    at := fmt_previous_code(tokens, open - 1);
-    // Skip audience arguments and modifier chains already identified by spacing.
-    if at >= 0 && tokens[at].text == ")" at = fmt_previous_code(tokens, tokens[at].pair - 1);
-    while at >= 0 && tokens[at].directive_modifier at = fmt_previous_code(tokens, at - 1);
-    if at < 0 || (tokens[at].text != "#public" && tokens[at].text != "#private") return false;
-    // T ::: #public { ... } is an inherent method block, which adds a scope.
-    before := fmt_previous_code(tokens, at - 1);
-    return before < 0 || tokens[before].text != ":::";
+// `public` in `#enable(public,unit)` and `#enable(public,to(...))`: the
+// audience after it is a modifier, written without a space like
+// `#inline,always`.
+fmt_region_audience :: (tokens: []Fmt_Token, public: ssize) -> bool {
+    if public < 0 || tokens[public].text != "public" return false;
+    open := fmt_previous_code(tokens, public - 1);
+    if open < 0 || tokens[open].text != "(" return false;
+    directive := fmt_previous_code(tokens, open - 1);
+    return directive >= 0 && (tokens[directive].text == "#enable" || tokens[directive].text == "#disable");
 }
 
 // Trailing commas and comments request vertical lists (zig fmt); a width
@@ -365,7 +365,6 @@ fmt_measure :: (tokens: *[..]Fmt_Token) {
             "\n"
         );
         if !fmt_open(token.text) continue;
-        if token.block           token.visibility_group = fmt_visibility_group(tokens.view(), i);
         end := token.pair;
         if token.block && end > i + 1 token.hardline = true;
         last := fmt_previous_code(tokens.view(), end - 1);
@@ -932,11 +931,8 @@ fmt_layout :: (source: str, tokens: *[..]Fmt_Token, indent: ssize, tabs: bool, w
             }
             if open.arm_body writer.depth -= 1;
             if open.multiline {
-                if open.visibility_group fmt_blank_line(&writer);
-                else {
-                    if !open.case_block writer.depth -= 1;
-                    fmt_newline(&writer);
-                }
+                if !open.case_block writer.depth -= 1;
+                fmt_newline(&writer);
             }
         }
         next_code := fmt_next_code(tokens.view(), i + 1);
@@ -950,10 +946,7 @@ fmt_layout :: (source: str, tokens: *[..]Fmt_Token, indent: ssize, tabs: bool, w
             parent.arm_header = true;
             fmt_newline(&writer);
         }
-        if writer.blank_pending && !trailing_comment {
-            fmt_blank_line(&writer);
-            writer.blank_pending = false;
-        } else if writer.pending && !trailing_comment fmt_newline(&writer);
+        if writer.pending && !trailing_comment fmt_newline(&writer);
         if i > 0 && lines > 0 {
             prev := &tokens.*[i - 1];
             if in_block && !comment && !fmt_close(text) && text != "{" && text != "else" {
@@ -1093,11 +1086,9 @@ fmt_layout :: (source: str, tokens: *[..]Fmt_Token, indent: ssize, tabs: bool, w
                 if token.matrix_block token.multiline = true;
             }
             if token.multiline {
-                // Delay the blank line until after any opening-line comments.
-                if token.visibility_group writer.blank_pending = true;
                 // Case arms align with the `if`/`#if` that owns them; only
                 // their bodies indent.
-                else if !token.case_block writer.depth += 1;
+                if !token.case_block writer.depth += 1;
                 writer.pending = true;
                 // Rows drop columns until they fit the width.
                 size := token.row_size;
@@ -1215,7 +1206,9 @@ fmt_checked_layout :: (
     return fallback.clone();
 }
 
-#public fmt_format :: (
+#enable(public);
+
+fmt_format :: (
     source: str,
     indent: ssize = 4,
     tabs: bool = false,

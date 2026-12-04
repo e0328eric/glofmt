@@ -9,7 +9,7 @@
 #import "File_System/System";
 #import "Memory/Ownership";
 
-#public {
+#enable(public);
 
 Fmt_Operator :: struct {
     name: str;
@@ -23,8 +23,7 @@ Fmt_Operators :: struct {
     complete: bool = true;
 }
 
-}
-Fmt_Operators ::: #public {
+Fmt_Operators ::: {
     free :: (*#self) {
         for entry: #self.entries.view() entry.name.free();
         for path: #self.visited.view() path.free();
@@ -33,19 +32,19 @@ Fmt_Operators ::: #public {
     }
 }
 
-#public fmt_operator_name :: (text: str) -> str {
+fmt_operator_name :: (text: str) -> str {
     if text.count >= 2 && text.starts_with("'") && text.ends_with("'")
         return text[1..text.count - 1];
     return text;
 }
-#public fmt_pointer_operator :: (text: str) -> bool {
+fmt_pointer_operator :: (text: str) -> bool {
     if text.count == 0 return false;
     first := text.bytes()[0];
     if first != #char "*" && first != #char "&" return false;
     for byte: text.bytes() if byte != first return false;
     return true;
 }
-#public fmt_operator :: (ops: *Fmt_Operators, text: str) -> Fmt_Operator {
+fmt_operator :: (ops: *Fmt_Operators, text: str) -> Fmt_Operator {
     name := fmt_operator_name(text);
     for entry: ops.entries.view() if entry.name == name {
         result := entry;
@@ -54,6 +53,9 @@ Fmt_Operators ::: #public {
     }
     return .{ .prefix = fmt_pointer_operator(name) };
 }
+
+#disable(public);
+
 fmt_add_operator :: (ops: *Fmt_Operators, name: str, mode: str) {
     at: ssize = -1;
     for i: 0..ops.entries.count if ops.entries[i].name == name {
@@ -69,10 +71,12 @@ fmt_add_operator :: (ops: *Fmt_Operators, name: str, mode: str) {
     else if mode == "left" || mode == "right" || mode == "assign" ops.entries[at].binary = true;
 }
 
+#enable(public);
+
 // The implicit Prelude's syntax, from std/Prelude/Primitive_Operators.glo and
 // Primitive_Typeclasses.glo. This seed keeps relocated bundles self-contained.
 // Explicitly imported declarations are added below, including forward uses.
-#public fmt_default_operators :: () -> Fmt_Operators {
+fmt_default_operators :: () -> Fmt_Operators {
     ops: Fmt_Operators;
     for name: .[
         "+",
@@ -137,7 +141,7 @@ fmt_add_operator :: (ops: *Fmt_Operators, name: str, mode: str) {
     return ops;
 }
 
-#public fmt_declarations :: (ops: *Fmt_Operators, tokens: []Fmt_Token) {
+fmt_declarations :: (ops: *Fmt_Operators, tokens: []Fmt_Token) {
     for i: 0..tokens.count {
         token := &tokens[i];
         // These can introduce declarations that a static formatter cannot see.
@@ -161,6 +165,8 @@ fmt_add_operator :: (ops: *Fmt_Operators, name: str, mode: str) {
         }
     }
 }
+
+#disable(public);
 
 fmt_module_candidate :: (base: str, name: str) -> str {
     path := path_join(base, name);
@@ -227,7 +233,10 @@ fmt_read_operators :: (ops: *Fmt_Operators, path: str, std_directory: str, depth
         }
     }
 }
-#public fmt_import_operators :: (
+
+#enable(public);
+
+fmt_import_operators :: (
     ops: *Fmt_Operators,
     tokens: []Fmt_Token,
     source_path: str,
@@ -257,11 +266,16 @@ fmt_read_operators :: (ops: *Fmt_Operators, path: str, std_directory: str, depth
     }
 }
 
+#disable(public);
+
 fmt_declared :: (ops: *Fmt_Operators, text: str) -> bool {
     op := fmt_operator(ops, text);
     return op.name.count > 0 || op.prefix || text == "!" || text == "@";
 }
-#public fmt_needs_imports :: (ops: *Fmt_Operators, tokens: []Fmt_Token) -> bool {
+
+#enable(public);
+
+fmt_needs_imports :: (ops: *Fmt_Operators, tokens: []Fmt_Token) -> bool {
     for i: 0..tokens.count {
         token := &tokens[i];
         if token.kind != "Op" && token.kind != "OpName" continue;
@@ -285,7 +299,7 @@ fmt_declared :: (ops: *Fmt_Operators, text: str) -> bool {
 // retain a declared spelling; otherwise find a known lead + prefix operators.
 // A split is a deliberate repair, so the renderer verifies against this new
 // token stream, rather than silently weakening its token-preservation check.
-#public fmt_normalize_operators :: (source: str, tokens: []Fmt_Token, ops: *Fmt_Operators) -> str {
+fmt_normalize_operators :: (source: str, tokens: []Fmt_Token, ops: *Fmt_Operators) -> str {
     out: String_Builder;
     defer out.free();
     end: ssize = 0;

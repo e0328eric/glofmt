@@ -2,7 +2,7 @@
 #import "glosso.glo";
 #import "Strings";
 
-#public {
+#enable(public);
 
 Fmt_Token :: struct {
     text: str;
@@ -31,8 +31,6 @@ Fmt_Token :: struct {
     type_array: bool;
     cast_type: bool;
     block: bool;
-    // Visibility-only groups share the surrounding indentation.
-    visibility_group: bool;
     multiline: bool;
     hardline: bool;
     flat_width: ssize;
@@ -179,6 +177,4 @@ fmt_previous_code :: (tokens: []Fmt_Token, start: ssize) -> ssize {
     i := start;
     while i >= 0 && fmt_comment(tokens[i].kind) i -= 1;
     return i;
-}
-
 }
