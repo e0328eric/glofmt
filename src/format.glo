@@ -20,6 +20,8 @@ Fmt_Writer :: struct {
     // Braceless if conditions continue under their first token, this many
     // columns past the line's indentation; 0 elsewhere.
     condition_align: ssize;
+    // The column the next line starts at, when set; -1 otherwise.
+    align_to: ssize = -1;
     control_header: bool;
     disabled_start: ssize = -1;
 }
@@ -41,8 +43,13 @@ fmt_write :: (writer: *Fmt_Writer, text: str, space: bool, extra_indent: ssize =
     if writer.line_start {
         depth := writer.depth + extra_indent;
         align: ssize = 0;
-        if      writer.continuation && writer.condition_align > 0 align = writer.condition_align;
-        else if writer.continuation                               depth += 1;
+        if writer.align_to >= 0 {
+            align = writer.align_to - depth * writer.indent;
+            if align < 0 align = 0;
+            writer.align_to = -1;
+        } else if writer.continuation && writer.condition_align > 0 {
+            align = writer.condition_align;
+        } else if writer.continuation depth += 1;
         if writer.disabled_start < 0 {
             if writer.tabs {
                 for 0..depth writer.out.write_byte(#char "\t");
@@ -717,6 +724,172 @@ fmt_if_group :: (tokens: *[..]Fmt_Token, head: ssize, width: ssize) {
     }
 }
 
+// Separating commas of an array literal, not those inside lambda parameters
+// or directive modifiers.
+fmt_array_separator :: (token: *Fmt_Token) -> bool {
+    return token.text == "," && !token.lambda_parameter && !token.directive_modifier;
+}
+// Array literals whose first element starts on its own line keep as many
+// elements per row as their first source row holds, padding each column to
+// its widest cell (zig fmt). Comments, multiline elements, and `;` or `,,`
+// separators keep the ordinary one-per-line layout.
+fmt_array_rows :: (source: str, tokens: *[..]Fmt_Token) {
+    for i: 0..tokens.*.count {
+        token := &tokens.*[i];
+        token.row_size = 0;
+        token.rows = false;
+        token.row_cell = 0;
+        token.row_cell_width = 0;
+        token.row_end = false;
+    }
+    for i: 0..tokens.*.count {
+        close := tokens.*[i].pair;
+        if tokens.*[i].text != ".[" || close <= i + 1 || tokens.*[i].format_disabled continue;
+        if fmt_newlines(source[tokens.*[i].end..tokens.*[i + 1].start]) == 0         continue;
+        size: ssize = 0;
+        count: ssize = 0;
+        eligible := true;
+        at := i + 1;
+        while at < close {
+            token := &tokens.*[at];
+            if fmt_comment(token.kind) || token.hardline || token.format_disabled ||
+                token.text == ";" || token.text == ",," {
+                eligible = false;
+                break;
+            }
+            if fmt_array_separator(token) {
+                count += 1;
+                next := at + 1;
+                if size == 0 && next < close &&
+                   fmt_newlines(source[token.end..tokens.*[next].start]) > 0
+                    size = count;
+            }
+            if fmt_open(token.text) at = token.pair + 1;
+            else                    at += 1;
+        }
+        if eligible && size == 0 size = count + 1;
+        if eligible && size > 1  tokens.*[i].row_size = size;
+    }
+}
+// Lays out the array at `open` in rows of `size` cells, each an element with
+// its comma, and returns the width of its widest row.
+fmt_array_columns :: (tokens: *[..]Fmt_Token, open: ssize, size: ssize) -> ssize {
+    close := tokens.*[open].pair;
+    columns: [..]ssize;
+    defer columns.free();
+    for pass: 0..2 {
+        k: ssize = 0;
+        cell := open + 1;
+        at := open + 1;
+        while at <= close {
+            token := &tokens.*[at];
+            if at == close || fmt_array_separator(token) {
+                if at == close && cell == close break;
+                stop := at;
+                if at < close stop = at + 1;
+                width := fmt_flat_span(tokens.view(), cell, stop);
+                column := k % size;
+                if pass == 0 {
+                    if      k < size                columns.push(width);
+                    else if width > columns[column] columns[column] = width;
+                } else if at < close {
+                    token.row_cell_width = columns[column];
+                    next := fmt_next_code(tokens.view(), at + 1);
+                    token.row_end = column == size - 1 || next >= close;
+                }
+                k += 1;
+                cell = at + 1;
+            }
+            if at < close && fmt_open(token.text) at = token.pair + 1;
+            else                                  at += 1;
+        }
+    }
+    width := columns.count - 1;
+    for column: columns.view() width += column;
+    return width;
+}
+
+// Matrix literals put each `;`-separated row on its own line, aligned under
+// the first element, with every column right-aligned:
+//     #matrix .[ 1, 2, 3;
+//                4, 5, 6 ]
+// Rows too wide for that move below the `.[`, indented one level, with the
+// `]` on its own line. Comments, multiline or empty elements, and `,,` keep the ordinary layout.
+// Inner literals are visited first, so a nested matrix disqualifies its outer.
+fmt_matrices :: (tokens: *[..]Fmt_Token) {
+    for i: 0..tokens.*.count {
+        token := &tokens.*[i];
+        token.matrix = false;
+        token.matrix_width = 0;
+        token.matrix_layout = false;
+        token.matrix_block = false;
+        token.matrix_column = 0;
+        token.matrix_cell = false;
+        token.matrix_pad = 0;
+    }
+    columns: [..]ssize;
+    defer columns.free();
+    starts: [..]ssize;
+    defer starts.free();
+    widths: [..]ssize;
+    defer widths.free();
+    column_of: [..]ssize;
+    defer column_of.free();
+    i := tokens.*.count;
+    while i > 0 {
+        i -= 1;
+        close := tokens.*[i].pair;
+        if tokens.*[i].text != ".[" || close <= i + 1 || tokens.*[i].format_disabled continue;
+        columns.clear();
+        starts.clear();
+        widths.clear();
+        column_of.clear();
+        eligible := true;
+        rows := false;
+        column: ssize = 0;
+        cell := i + 1;
+        at := i + 1;
+        while at <= close {
+            token := &tokens.*[at];
+            if at < close {
+                eligible = !fmt_comment(token.kind) && !token.hardline && !token.format_disabled;
+                eligible = eligible && !token.matrix && token.text != ",,";
+                if !eligible break;
+            }
+            if at == close || token.text == ";" || fmt_array_separator(token) {
+                if cell == at {
+                    eligible = false;
+                    break;
+                }
+                width := fmt_flat_span(tokens.view(), cell, at);
+                starts.push(cell);
+                widths.push(width);
+                column_of.push(column);
+                if      column == columns.count columns.push(width);
+                else if width > columns[column] columns[column] = width;
+                if token.text == ";" {
+                    rows = true;
+                    column = 0;
+                } else column += 1;
+                cell = at + 1;
+            }
+            if at < close && fmt_open(token.text) at = token.pair + 1;
+            else                                  at += 1;
+        }
+        if !eligible || !rows continue;
+        // Separating ", " between columns and the closing " ]".
+        width := 2 * columns.count;
+        for column_width: columns.view() width += column_width;
+        tokens.*[i].matrix = true;
+        tokens.*[i].matrix_width = width;
+        for k: 0..starts.count {
+            first := &tokens.*[starts[k]];
+            first.matrix_cell = true;
+            first.matrix_pad = columns[column_of[k]] - widths[k];
+        }
+    }
+}
+
 fmt_after_block :: (text: str, kind: str) -> bool {
     if text == {
     case ";", ",", ",,", ")", "]", "}", "else", ".", ".*", ".&", "(", "[", "?";
@@ -853,7 +1026,31 @@ fmt_layout :: (source: str, tokens: *[..]Fmt_Token, indent: ssize, tabs: bool, w
                 writer.depth += 1;
             }
         }
+        // Cells of an array laid out in rows pad to their column's start.
+        row_cell := false;
+        if token.parent >= 0 && tokens.*[token.parent].rows {
+            prev := &tokens.*[i - 1];
+            row_cell = i - 1 == token.parent || prev.row_cell_width > 0;
+            if prev.row_cell_width > 0 && !prev.row_end && !writer.line_start {
+                cell_end := tokens.*[token.parent].row_cell + prev.row_cell_width;
+                fmt_pad(&writer, cell_end + 1 - writer.column);
+                aligned = true;
+            }
+        }
+        // Matrix rows start under the first element; cells right-align.
+        if token.matrix_cell && tokens.*[token.parent].matrix_layout {
+            open := &tokens.*[token.parent];
+            if tokens.*[i - 1].text == ";" || (open.matrix_block && i - 1 == token.parent) {
+                fmt_newline(&writer);
+                writer.align_to = open.matrix_column + token.matrix_pad;
+            } else fmt_pad(&writer, 1 + token.matrix_pad);
+            aligned = true;
+        } else if fmt_close(text) && tokens.*[token.pair].matrix_layout && !tokens.*[token.pair].matrix_block {
+            fmt_pad(&writer, 1);
+            aligned = true;
+        }
         fmt_write(&writer, text, token.space && !aligned, extra);
+        if row_cell tokens.*[token.parent].row_cell = writer.column - fmt_width(text);
         if token.if_chain == i {
             token.if_column = writer.column - fmt_width(text);
             if !token.if_grouped {
@@ -879,6 +1076,22 @@ fmt_layout :: (source: str, tokens: *[..]Fmt_Token, indent: ssize, tabs: bool, w
                     text != "[" && writer.column - fmt_width(text) + token.flat_width > width
                 )
             );
+            if token.matrix {
+                token.matrix_column = writer.column + 1;
+                token.matrix_layout = token.matrix_column + token.matrix_width <= width;
+                if token.matrix_layout token.multiline = false;
+            }
+            if token.matrix && !token.matrix_layout {
+                // Below the `.[`, rows end in `;` or nothing rather than ` ]`.
+                token.matrix_column = (writer.depth + 1) * writer.indent;
+                if writer.continuation && writer.condition_align > 0
+                    token.matrix_column += writer.condition_align;
+                else if writer.continuation
+                    token.matrix_column += writer.indent;
+                token.matrix_block = token.matrix_column + token.matrix_width - 1 <= width;
+                token.matrix_layout = token.matrix_block;
+                if token.matrix_block token.multiline = true;
+            }
             if token.multiline {
                 // Delay the blank line until after any opening-line comments.
                 if token.visibility_group writer.blank_pending = true;
@@ -886,6 +1099,17 @@ fmt_layout :: (source: str, tokens: *[..]Fmt_Token, indent: ssize, tabs: bool, w
                 // their bodies indent.
                 else if !token.case_block writer.depth += 1;
                 writer.pending = true;
+                // Rows drop columns until they fit the width.
+                size := token.row_size;
+                while size > 1 && !token.rows {
+                    indentation := writer.depth * writer.indent;
+                    if writer.continuation && writer.condition_align > 0
+                        indentation += writer.condition_align;
+                    else if writer.continuation
+                        indentation += writer.indent;
+                    token.rows = indentation + fmt_array_columns(tokens, i, size) <= width;
+                    size -= 1;
+                }
             }
         } else if text == ";" {
             if token.parent >= 0 && tokens.*[token.parent].arm_header {
@@ -903,7 +1127,9 @@ fmt_layout :: (source: str, tokens: *[..]Fmt_Token, indent: ssize, tabs: bool, w
         } else if text == "," || text == ",," {
             if token.parent >= 0 && tokens.*[token.parent].multiline &&
                !tokens.*[token.parent].block &&
-               !token.lambda_parameter && !token.directive_modifier
+               !token.lambda_parameter && !token.directive_modifier &&
+               (!tokens.*[token.parent].rows || token.row_end) &&
+               !tokens.*[token.parent].matrix_layout
                 writer.pending = true;
         } else if text == "}" && tokens.*[token.pair].block {
             next := i + 1;
@@ -981,6 +1207,8 @@ fmt_checked_layout :: (
     fmt_measure(tokens);
     fmt_chains(source, tokens);
     fmt_if_chains(source, tokens, format_braceless_if);
+    fmt_array_rows(source, tokens);
+    fmt_matrices(tokens);
     formatted := fmt_layout(source, tokens, indent, tabs, width);
     if fmt_verified(formatted, tokens.view()) return formatted;
     formatted.free();

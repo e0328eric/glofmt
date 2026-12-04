@@ -422,6 +422,84 @@ outside :: 1;
             }
             ''')
 
+    def test_array_rows_align_columns(self):
+        self.assert_format(
+            'main::(){a:=u8.[\n1,22,3,\n4,5,666,7,\n];'
+            'b:=.[\n"chrome_app_test","colors_test","config_reload_app_test",\n'
+            '"config_test","keybinding_modifier_test","wait_test"\n];}', '''
+            main :: () {
+                a := u8.[
+                    1, 22, 3,
+                    4, 5,  666,
+                    7,
+                ];
+                b := .[
+                    "chrome_app_test", "colors_test",              "config_reload_app_test",
+                    "config_test",     "keybinding_modifier_test", "wait_test"
+                ];
+            }
+            ''')
+
+    def test_array_rows_drop_columns_to_fit(self):
+        self.assert_format(
+            'main::(){b:=.[\n"chrome_app_test","colors_test","config_reload_app_test",\n'
+            '"config_test","keybinding_modifier_test","wait_test"\n];}', '''
+            main :: () {
+                b := .[
+                    "chrome_app_test",          "colors_test",
+                    "config_reload_app_test",   "config_test",
+                    "keybinding_modifier_test", "wait_test"
+                ];
+            }
+            ''', '--width=60')
+
+    def test_matrix_rows_align(self):
+        self.assert_format(
+            'main::(){a:=#matrix .[1,2,3;4,5,6;7,8,9];b:=#matrix .[1,-20,3;400,5,f(6,7)];}', '''
+            main :: () {
+                a := #matrix .[ 1, 2, 3;
+                                4, 5, 6;
+                                7, 8, 9 ];
+                b := #matrix .[   1, -20,       3;
+                                400,   5, f(6, 7) ];
+            }
+            ''')
+
+    def test_matrix_rows_move_below_when_too_wide(self):
+        self.assert_format('main::(){b:=#matrix .[1,-20,3;400,5,f(6,7)];}', '''
+            main :: () {
+                b := #matrix .[
+                      1, -20,       3;
+                    400,   5, f(6, 7)
+                ];
+            }
+            ''', '--width=30')
+
+    def test_matrix_rows_align_with_tabs(self):
+        self.assert_format('main::(){a:=#matrix .[1,2;3,4];}',
+                           'main :: () {\n\ta := #matrix .[ 1, 2;\n\t                3, 4 ];\n}\n',
+                           '--tabs')
+
+    def test_array_rows_need_a_leading_line_break(self):
+        # The first element must start its own line, and comments or
+        # multiline elements keep one element per line.
+        self.assert_format('main::(){a:=.[1,2,\n3,4,];b:=.[\nf(x),|a,b|a+b,\n// note\ng(),\n];}', '''
+            main :: () {
+                a := .[
+                    1,
+                    2,
+                    3,
+                    4,
+                ];
+                b := .[
+                    f(x),
+                    |a, b| a + b,
+                    // note
+                    g(),
+                ];
+            }
+            ''')
+
     def test_width_and_nested_blocks_in_calls(self):
         self.assert_format('main::(){result:=combine(first_argument,second_argument);each(values,(){a();b();});}', '''
             main :: () {

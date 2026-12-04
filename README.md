@@ -110,6 +110,35 @@ use `Point.{ .x = 1, .y = 2 }`. Trailing comments stay with their statement;
 up to one blank line between statements or comments is retained. Generated
 line breaks use LF.
 
+As in zig fmt, an expanded array literal (`.[ ... ]` or `T.[ ... ]`) whose
+first element starts on its own line keeps as many elements per row as its
+first source row holds, and pads each column to its widest cell. If those
+rows would exceed the width, columns are dropped until they fit. A comment,
+a multiline element, or a `,,` separator keeps one element per line, and `;`
+separators make a matrix (below):
+
+```glosso
+for name: .[
+    "chrome_app_test",        "chrome_window_test",     "colors_test",
+    "config_reload_app_test", "config_reload_test",     "config_test",
+    "workspace_reload_test",  "workspace_transfer_test"
+] if stem == name return true;
+```
+
+A matrix literal, an array literal with `;` between rows, puts each row on its
+own line under the first element and right-aligns every column. Rows too wide
+for that move below the `.[`, indented one level, with `]` on its own line.
+With `--tabs`, tabs indent and spaces align. A comment, a multiline or empty
+element, or a nested matrix keeps the ordinary layout:
+
+```glosso
+a := #matrix .[ 1, 2, 3;
+                4, 5, 6;
+                7, 8, 9 ];
+b := #matrix .[   1, -20,       3;
+                400,   5, f(6, 7) ];
+```
+
 A chain with at least two method calls that does not fit on one line puts each
 call (and any member access after the first call) on its own line, indented one
 level. Leading field accesses stay with the root. A line break before any of

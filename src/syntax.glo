@@ -71,6 +71,27 @@ Fmt_Token :: struct {
     if_body_width: ssize;
     if_column: ssize;
     if_table: bool;
+    // Array literals laid out in rows (zig fmt): the `.[` holds its source
+    // row size, whether the layout uses rows, and the column where the
+    // current cell starts. Each separating comma holds its column's width,
+    // including commas, and whether it ends a row.
+    row_size: ssize;
+    rows: bool;
+    row_cell: ssize;
+    row_cell_width: ssize;
+    row_end: bool;
+    // Matrix literals (`.[` with `;` between rows): the `.[` holds whether it
+    // qualifies, the width of its widest row through ` ]`, whether the layout
+    // uses aligned rows, and the column where rows start. Each element's
+    // first token holds the padding that right-aligns it in its column.
+    // Rows that do not fit beside the `.[` move below it, one level deeper.
+    matrix: bool;
+    matrix_width: ssize;
+    matrix_layout: bool;
+    matrix_block: bool;
+    matrix_column: ssize;
+    matrix_cell: bool;
+    matrix_pad: ssize;
 }
 
 fmt_trivia :: (kind: str) -> bool {
