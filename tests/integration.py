@@ -125,6 +125,27 @@ class Formatter(unittest.TestCase):
             '}\n',
         )
 
+    def test_cast_modifiers_and_many_address(self):
+        # Modifiers stay attached to `cast` and are put in one order; the
+        # token stream changes, so it is not compared.
+        self.assert_format(
+            "x := cast , pun , const ( *u32 ) p;\n"
+            "y := cast,volatile,const(*u8) q;\n"
+            "z := p.cast,pun(*u32);\n"
+            "a := &!e;\n"
+            "b := e.&!;\n"
+            "c: *#align 16 f32 = cast,align(*#align 16 f32) r;\n",
+            """
+            x := cast,const,pun(*u32) p;
+            y := cast,const,volatile(*u8) q;
+            z := p.cast,pun(*u32);
+            a := &!e;
+            b := e.&!;
+            c: *#align 16 f32 = cast,align(*#align 16 f32) r;
+            """,
+            preserves_tokens=False,
+        )
+
     def test_directive_modifiers(self):
         cases = [
             ('run::()#inline,always{}', 'run :: () #inline,always {}\n'),

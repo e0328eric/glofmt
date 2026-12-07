@@ -132,10 +132,10 @@ fmt_default_operators :: () -> Fmt_Operators {
     ] {
         fmt_add_operator(&ops, name, "left");
     }
-    for name: .["-", "-%", "~", "!", "*", "&", "?", "..", "..="] {
+    for name: .["-", "-%", "~", "!", "*", "&", "&!", "?", "..", "..="] {
         fmt_add_operator(&ops, name, "prefix");
     }
-    for name: .["?", ".*", ".&", ".."] {
+    for name: .["?", ".*", ".&", ".&!", ".."] {
         fmt_add_operator(&ops, name, "suffix");
     }
     return ops;
@@ -275,6 +275,23 @@ fmt_declared :: (ops: *Fmt_Operators, text: str) -> bool {
 
 #enable(public);
 
+FMT_CAST_MODIFIERS :: .["const", "volatile", "align", "pun", "addr"];
+
+fmt_cast_modifier :: (text: str) -> bool {
+    for name: FMT_CAST_MODIFIERS if text == name return true;
+    return false;
+}
+
+// The last modifier token of `cast,m1,m2` with no comment between the
+// tokens, or `cast` itself when there is none.
+fmt_cast_modifiers_end :: (source: str, tokens: []Fmt_Token, keyword: ssize) -> ssize {
+    last := keyword;
+    while last + 2 < tokens.count && tokens[last + 1].text == "," &&
+          fmt_cast_modifier(tokens[last + 2].text)
+        last += 2;
+    return last;
+}
+
 fmt_needs_imports :: (ops: *Fmt_Operators, tokens: []Fmt_Token) -> bool {
     for i: 0..tokens.count {
         token := &tokens[i];
@@ -303,10 +320,33 @@ fmt_normalize_operators :: (source: str, tokens: []Fmt_Token, ops: *Fmt_Operator
     out: String_Builder;
     defer out.free();
     end: ssize = 0;
+    skip_through: ssize = -1;
     for i: 0..tokens.count {
+        if i <= skip_through continue;
         token := &tokens[i];
         out.write_string(source[end..token.start]);
         text := token.text;
+        // `cast,pun,const(T)`: modifiers in one order, as the compiler's
+        // messages spell them.
+        if !token.format_disabled && text == "cast" {
+            last := fmt_cast_modifiers_end(source, tokens, i);
+            if last > i {
+                out.write_string("cast");
+                for name: FMT_CAST_MODIFIERS {
+                    at := i + 2;
+                    while at <= last {
+                        if tokens[at].text == name {
+                            out.write_byte(#char ",");
+                            out.write_string(name);
+                        }
+                        at += 2;
+                    }
+                }
+                end = tokens[last].end;
+                skip_through = last;
+                continue;
+            }
+        }
         split: ssize = -1;
         splits: [17]ssize;
         for j: 0..17 splits[j] = -1;

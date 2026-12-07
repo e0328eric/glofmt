@@ -142,6 +142,7 @@ fmt_spacing :: (tokens: *[..]Fmt_Token, ops: *Fmt_Operators) {
         token.type_head_start = false;
         token.type_array = false;
         token.cast_type = false;
+        token.cast_modifier = false;
         token.lambda_open = false;
         token.lambda_close = false;
         token.lambda_parameter = false;
@@ -194,7 +195,14 @@ fmt_spacing :: (tokens: *[..]Fmt_Token, ops: *Fmt_Operators) {
             if prev.text == "]" && prev.pair >= 0 && tokens.*[prev.pair].type_array space = false;
             // Modifier commas are neither expression nor list separators.
             // Follow chains such as #string,oneline,escape across comments.
-            if text == "," {
+            // `cast,pun,const(T)` stays one word, as `#inline,always` does.
+            if text == "," && (prev_text == "cast" || (prev.cast_modifier && prev.kind == "Ident")) &&
+               i + 1 < tokens.*.count && fmt_cast_modifier(tokens.*[i + 1].text) {
+                token.cast_modifier = true;
+            } else if prev_text == "," && prev.cast_modifier {
+                token.cast_modifier = true;
+                space = false;
+            } else if text == "," {
                 token.directive_modifier = (
                     prev_kind == "Directive" && fmt_directive_modifiers(prev_text)
                 )
@@ -233,10 +241,11 @@ fmt_spacing :: (tokens: *[..]Fmt_Token, ops: *Fmt_Operators) {
         } else if fmt_open(text) {
             if text == "(" {
                 // Keep parenthesized cast operands attached: cast(T)(value).
-                if !operand || prev_kind == "Directive" || prev_text == "cast" ||
+                cast_head := prev_text == "cast" || (previous >= 0 && tokens.*[previous].cast_modifier);
+                if !operand || prev_kind == "Directive" || cast_head ||
                    (previous >= 0 && tokens.*[previous].cast_type)
                     space = false;
-                token.cast_type = prev_text == "cast";
+                token.cast_type = cast_head;
                 type_context = token.cast_type;
             } else if text == "[" {
                 token.type_array = operand;
@@ -302,7 +311,7 @@ fmt_spacing :: (tokens: *[..]Fmt_Token, ops: *Fmt_Operators) {
                 operand = true;
             } else if !operand && op.suffix && (!op.binary || boundary) {
                 token.suffix = true;
-                if fmt_symbolic(token) || text == ".*" || text == ".&" space = false;
+                if fmt_symbolic(token) || text == ".*" || text == ".&" || text == ".&!" space = false;
                 operand = false;
             } else if (fmt_symbolic(token) || token.kind == "OpName" || op.binary) && text != "---" {
                 token.binary = true;
@@ -891,7 +900,7 @@ fmt_matrices :: (tokens: *[..]Fmt_Token) {
 
 fmt_after_block :: (text: str, kind: str) -> bool {
     if text == {
-    case ";", ",", ",,", ")", "]", "}", "else", ".", ".*", ".&", "(", "[", "?";
+    case ";", ",", ",,", ")", "]", "}", "else", ".", ".*", ".&", ".&!", "(", "[", "?";
         return false;
     else;
         return kind != "Op" && kind != "Range" && kind != "RangeInclusive";

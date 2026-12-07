@@ -30,6 +30,8 @@ Fmt_Token :: struct {
     arm_body: bool;
     type_array: bool;
     cast_type: bool;
+    // `pun` in `cast,pun(T)`: the modifier names and their commas.
+    cast_modifier: bool;
     block: bool;
     multiline: bool;
     hardline: bool;
