@@ -113,9 +113,8 @@ line breaks use LF.
 As in zig fmt, an expanded array literal (`.[ ... ]` or `T.[ ... ]`) whose
 first element starts on its own line keeps as many elements per row as its
 first source row holds, and pads each column to its widest cell. If those
-rows would exceed the width, columns are dropped until they fit. A comment,
-a multiline element, or a `,,` separator keeps one element per line, and `;`
-separators make a matrix (below):
+rows would exceed the width, columns are dropped until they fit. A comment or
+a multiline element keeps one element per line.
 
 ```glosso
 for name: .[

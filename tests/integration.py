@@ -427,6 +427,25 @@ outside :: 1;
             }
             ''')
 
+    def test_nonlocal_label_and_type_field_spacing(self):
+        self.assert_format(
+            "run::(){target:=foo,, 'bar;goto(foo ,,\n 'bar,);}"
+            "Has_Foo::typeclass(T:type){#require{T ,, foo;}}",
+            """
+            run :: () {
+                target := foo,,'bar;
+                goto(
+                    foo,,'bar,
+                );
+            }
+            Has_Foo :: typeclass(T: type) {
+                #require {
+                    T,,foo;
+                }
+            }
+            """,
+        )
+
     def test_array_rows_align_columns(self):
         self.assert_format(
             'main::(){a:=u8.[\n1,22,3,\n4,5,666,7,\n];'

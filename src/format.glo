@@ -186,7 +186,7 @@ fmt_spacing :: (tokens: *[..]Fmt_Token, ops: *Fmt_Operators) {
         if text == "," || text == ",," || text == ";" || text == ":" || fmt_close(text)
             space = false;
         if prev_text == "(" || prev_text == "[" || prev_text == ".[" || prev_text == "." ||
-           prev_text == "$" || prev_text == "`" || prev_text == "``"
+           prev_text == ",," || prev_text == "$" || prev_text == "`" || prev_text == "``"
             space = false;
         if previous >= 0 {
             prev := &tokens.*[previous];
@@ -269,10 +269,11 @@ fmt_spacing :: (tokens: *[..]Fmt_Token, ops: *Fmt_Operators) {
         } else if text == "::" || text == ":=" || text == "::=" || text == ":::" || text == "=" {
             operand = true;
             type_context = false;
-        } else if text == "," || text == ",," || text == ";" {
+        } else if text == "," || text == ";" {
             operand = true;
             type_context = false;
-        } else if text == "." {
+        } else if text == "." || text == ",," {
+            // `,,` selects a nonlocal label or type field.
             // Value directives (#self.value) end an operand; others such as
             // #pattern take an enum literal operand: #pattern .Ok(x) := ...
             if !operand space = false;
@@ -739,8 +740,8 @@ fmt_array_separator :: (token: *Fmt_Token) -> bool {
 }
 // Array literals whose first element starts on its own line keep as many
 // elements per row as their first source row holds, padding each column to
-// its widest cell (zig fmt). Comments, multiline elements, and `;` or `,,`
-// separators keep the ordinary one-per-line layout.
+// its widest cell (zig fmt). Comments, multiline elements, and `;` separators
+// keep the ordinary one-per-line layout.
 fmt_array_rows :: (source: str, tokens: *[..]Fmt_Token) {
     for i: 0..tokens.*.count {
         token := &tokens.*[i];
@@ -761,7 +762,7 @@ fmt_array_rows :: (source: str, tokens: *[..]Fmt_Token) {
         while at < close {
             token := &tokens.*[at];
             if fmt_comment(token.kind) || token.hardline || token.format_disabled ||
-                token.text == ";" || token.text == ",," {
+                token.text == ";" {
                 eligible = false;
                 break;
             }
@@ -822,7 +823,8 @@ fmt_array_columns :: (tokens: *[..]Fmt_Token, open: ssize, size: ssize) -> ssize
 //     #matrix .[ 1, 2, 3;
 //                4, 5, 6 ]
 // Rows too wide for that move below the `.[`, indented one level, with the
-// `]` on its own line. Comments, multiline or empty elements, and `,,` keep the ordinary layout.
+// `]` on its own line. Comments and multiline or empty elements keep the
+// ordinary layout.
 // Inner literals are visited first, so a nested matrix disqualifies its outer.
 fmt_matrices :: (tokens: *[..]Fmt_Token) {
     for i: 0..tokens.*.count {
@@ -860,8 +862,8 @@ fmt_matrices :: (tokens: *[..]Fmt_Token) {
         while at <= close {
             token := &tokens.*[at];
             if at < close {
-                eligible = !fmt_comment(token.kind) && !token.hardline && !token.format_disabled;
-                eligible = eligible && !token.matrix && token.text != ",,";
+                eligible = !fmt_comment(token.kind) && !token.hardline && !token.format_disabled &&
+                    !token.matrix;
                 if !eligible break;
             }
             if at == close || token.text == ";" || fmt_array_separator(token) {
@@ -1124,7 +1126,7 @@ fmt_layout :: (source: str, tokens: *[..]Fmt_Token, indent: ssize, tabs: bool, w
                 writer.control_header = false;
             } else if token.parent >= 0 && tokens.*[token.parent].text == ".[" && tokens.*[token.parent].multiline writer.pending = true;
             if token.if_body_end && !tokens.*[token.if_chain].if_table writer.depth -= 1;
-        } else if text == "," || text == ",," {
+        } else if text == "," {
             if token.parent >= 0 && tokens.*[token.parent].multiline &&
                !tokens.*[token.parent].block &&
                !token.lambda_parameter && !token.directive_modifier &&
